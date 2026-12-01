@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 class Sensor: 
 
+    NO_DATA_VALUE = -9999.0
+
     def __init__(self, sensor_name):
         #Initalizes the sensor object based on the sensor name selected in CBlueApp.py.
 
@@ -66,38 +68,110 @@ class Sensor:
         #The type of sensor: "single", "single_hawkeye", or "multi" beam
         self.type = self.sensor_config[self.name]["sensor_model"]["type"]
 
-        #If this is a Leica HawkEye sensor, get the path of the deep narrow, deep wide, and shallow subaqueous lookup tables
-        if self.type == "single_hawkeye":
-            #The path of the vertical deep narrow look up table used for modeling
-            self.vert_lut_deep_narrow = self.sensor_config[self.name]["subaqueous_LUTs"]["vertical_deep_narrow"]
-            #The path of the horizontal deep narrow look up table used for modeling
-            self.horz_lut_deep_narrow = self.sensor_config[self.name]["subaqueous_LUTs"]["horizontal_deep_narrow"]
-            # The path of the range bias deep narrow uncertainty look up table used for modeling
-            self.range_bias_lut_narrow = self.sensor_config[self.name]["subaqueous_LUTs"]["range_bias_deep_narrow"]
-            #The path of the vertical deep wide look up table used for modeling
-            self.vert_lut_deep_wide = self.sensor_config[self.name]["subaqueous_LUTs"]["vertical_deep_wide"]
-            #The path of the horizontal deep wide look up table used for modeling
-            self.horz_lut_deep_wide = self.sensor_config[self.name]["subaqueous_LUTs"]["horizontal_deep_wide"]
-            # The path of the range bias deep wide uncertainty look up table used for modeling
-            self.range_bias_lut_wide = self.sensor_config[self.name]["subaqueous_LUTs"]["range_bias_deep_wide"]
-            #The path of the vertical wide look up table used for modeling
-            self.vert_lut_shallow = self.sensor_config[self.name]["subaqueous_LUTs"]["vertical_shallow"]
-            #The path of the horizontal wide look up table used for modeling
-            self.horz_lut_shallow = self.sensor_config[self.name]["subaqueous_LUTs"]["horizontal_shallow"]
-            # The path of the range bias shallow uncertainty look up table used for modeling
-            self.range_bias_lut_shallow = self.sensor_config[self.name]["subaqueous_LUTs"]["range_bias_shallow"]
-        #Otherwise if this is a non-HawkEye sensor
-        else:
-            #The path of the vertical look up table used for modeling
-            self.vert_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["vertical"]
-            #The path of the horizontal look up table used for modeling
-            self.horz_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["horizontal"]
-            # The path of the range bias uncertainty look up table used for modeling
-            self.range_bias_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["range_bias"]
-        
-
-
         #Scan angle and range uncertainties
         self.a_std_dev = self.sensor_config[self.name]["sensor_model"]["a_std_dev"]
         self.b_std_dev = self.sensor_config[self.name]["sensor_model"]["b_std_dev"]
         self.std_rho = self.sensor_config[self.name]["sensor_model"]["std_rho"]
+        self.flying_height = None
+
+    def set_luts(self, flying_height):
+
+        #If this is a Leica HawkEye sensor, get the path of the deep narrow, deep wide, and shallow subaqueous lookup tables
+        if self.type == "single_hawkeye":
+            if flying_height == self.NO_DATA_VALUE:
+                #There was no valid ground or water-surface point found in the LAS data, so the flying height cannot be calculated.
+                print("\nNo valid ground or water-surface point found in the LAS data. "
+                            "Flying height cannot be calculated, and this LAS file will not be processed.")
+                raise ValueError(
+                "No valid ground or water-surface point found in the LAS data. "
+                "Flying height cannot be calculated."
+            )
+            elif flying_height <= 450:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["400m"]
+            elif flying_height <= 550:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["500m"]
+            else:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["600m"]
+
+            #The path of the vertical deep narrow look up table used for modeling
+            self.transport_lut_deep_narrow = self.subaqueous_LUTs["transport_deep_narrow"]
+            # The path of the signal deep narrow uncertainty look up table used for modeling
+            self.signal_lut_narrow = self.subaqueous_LUTs["signal_deep_narrow"]
+            #The path of the horizontal deep narrow look up table used for modeling
+            self.horz_lut_deep_narrow = self.subaqueous_LUTs["horizontal_deep_narrow"]
+            #The path of the vertical deep wide look up table used for modeling
+            self.transport_lut_deep_wide = self.subaqueous_LUTs["transport_deep_wide"]
+            # The path of the signal deep wide uncertainty look up table used for modeling
+            self.signal_lut_wide = self.subaqueous_LUTs["signal_deep_wide"]
+            #The path of the horizontal deep wide look up table used for modeling
+            self.horz_lut_deep_wide = self.subaqueous_LUTs["horizontal_deep_wide"]
+            #The path of the vertical wide look up table used for modeling
+            self.transport_lut_shallow = self.subaqueous_LUTs["transport_shallow"]
+            # The path of the signal shallow uncertainty look up table used for modeling
+            self.signal_lut_shallow = self.subaqueous_LUTs["signal_shallow"]
+            #The path of the horizontal wide look up table used for modeling
+            self.horz_lut_shallow = self.subaqueous_LUTs["horizontal_shallow"]
+
+
+        # If this is the CoastalMapper    
+        elif self.type == "single_cm":
+            if flying_height == self.NO_DATA_VALUE:
+                #There was no valid ground or water-surface point found in the LAS data, so the flying height cannot be calculated.
+                print("\nNo valid ground or water-surface point found in the LAS data. "
+                            "Flying height cannot be calculated, and this LAS file will not be processed.")
+                raise ValueError(
+                "No valid ground or water-surface point found in the LAS data. "
+                "Flying height cannot be calculated."
+            )
+            elif flying_height <= 637.5:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["400m"]
+            else:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["875m"]
+                
+            #The path of the transport deep look up table used for modeling
+            self.transport_lut_deep = self.subaqueous_LUTs["transport_deep"]
+            # The path of the signal deep uncertainty look up table used for modeling
+            self.signal_lut_deep = self.subaqueous_LUTs["signal_deep"]
+            #The path of the horizontal deep look up table used for modeling
+            self.horz_lut_deep = self.subaqueous_LUTs["horizontal_deep"]
+            #The path of the transport wide look up table used for modeling
+            self.transport_lut_shallow = self.subaqueous_LUTs["transport_shallow"]
+            # The path of the signal shallow uncertainty look up table used for modeling
+            self.signal_lut_shallow = self.subaqueous_LUTs["signal_shallow"]
+            #The path of the horizontal wide look up table used for modeling
+            self.horz_lut_shallow = self.subaqueous_LUTs["horizontal_shallow"]
+
+        
+        #Otherwise if this is the Chiroptera-5 sensor
+        elif self.type == "chiroptera_5":
+            if flying_height == self.NO_DATA_VALUE:
+                #There was no valid ground or water-surface point found in the LAS data, so the flying height cannot be calculated.
+                print("\nNo valid ground or water-surface point found in the LAS data. "
+                            "Flying height cannot be calculated, and this LAS file will not be processed.")
+                raise ValueError(
+                "No valid ground or water-surface point found in the LAS data. "
+                "Flying height cannot be calculated."
+            )
+            elif flying_height <= 450:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["400m"]
+            elif flying_height <= 550:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["500m"]
+            else:
+                self.subaqueous_LUTs = self.sensor_config[self.name]["subaqueous_LUTs"]["600m"]
+
+            #The path of the transport uncertainty look up table used for modeling
+            self.transport_lut = self.subaqueous_LUTs["transport"]
+            # The path of the signal uncertainty look up table used for modeling
+            self.signal_lut = self.subaqueous_LUTs["signal"]
+            #The path of the horizontal uncertainty look up table used for modeling
+            self.horz_lut = self.subaqueous_LUTs["horizontal"]
+
+
+        #Any other sensor
+        else:
+            #The path of the transport uncertainty look up table used for modeling
+            self.transport_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["transport"]
+            #The path of the signal uncertainty look up table used for modeling
+            self.signal_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["signal"]
+            #The path of the horizontal uncertainty look up table used for modeling
+            self.horz_lut = self.sensor_config[self.name]["subaqueous_LUTs"]["horizontal"]

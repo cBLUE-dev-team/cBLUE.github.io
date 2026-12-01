@@ -47,6 +47,7 @@ from Sbet import Sbet
 from Tpu import Tpu
 from Sensor import Sensor
 from UserInput import UserInput
+from SurfaceHeight import SurfaceHeight
 import argparse
 from datetime import datetime
 import subprocess
@@ -63,8 +64,7 @@ WIND_OPTIONS = [
     ]
 
 TURBIDITY_OPTIONS = [
-        "Clear [0-0.12] m^-1",
-        "Clear-Moderate (0.12-0.15] m^-1",
+        "Clear [0-0.15] m^-1",
         "Moderate (0.15-0.21] m^-1",
         "Moderate-Turbid (0.21-0.27] m^-1",
         "Turbid (0.27-0.47] m^-1",
@@ -91,15 +91,29 @@ def CBlueApp(controller_configuration):
     # Create a sensor object initialized to the user's selected sensor
     sensor_object = Sensor(selected_sensor_value)
 
-    # Initialize the tpu object
-    tpu = Tpu(settings_object, sensor_object)
-
     las_files = [
         os.path.join(las_dir_value, l)
         for l in os.listdir(las_dir_value)
         if l.endswith(".las") | l.endswith(".laz")
     ]
     num_las = len(las_files)
+
+    logging.cblue(
+        "Calculating water surface height..."
+    )
+
+    # Initialize the surface height object to calculate water surface heights for each point in the merged data
+    height_obj = SurfaceHeight(settings_object, las_files, sbet)
+
+    try:
+        # Set the LUTs for the sensor based on the calculated flying height
+        sensor_object.set_luts(height_obj.flying_height)
+    except ValueError as e:
+        logging.error(str(e))
+        return  # Exit the function if flying height cannot be calculated for a sensor that requires it.
+
+    # Initialize the tpu object
+    tpu = Tpu(settings_object, sensor_object, height_obj)
 
     # GENERATE JACOBIAN FOR SENSOR MODEL OBSERVATION EQUATIONS
     jacobian = Jacobian(sensor_model)
@@ -192,7 +206,7 @@ if __name__ == "__main__":
     parser.add_argument("wind", type=int, choices=[0, 1, 2, 3, 4], help=wind_help_text, metavar="wind_speed")
     # # Turbidity
     turbidity_help_text = get_help_text(TURBIDITY_OPTIONS)
-    parser.add_argument("turbidity", type=int, choices=[0, 1, 2, 3, 4, 5], help=turbidity_help_text, metavar="turbidity")
+    parser.add_argument("turbidity", type=int, choices=[0, 1, 2, 3, 4], help=turbidity_help_text, metavar="turbidity")
     # VDatum Region
     parser.add_argument("mcu", default=0.0, help=f"Input maximum cumulative uncertainty (MCU) value in cm for the VDatum region. Enter a float value."\
                         "\nSee .\\lookup_tables\\V_Datum_MCU_Values.txt for MCU values for different VDatum regions.\n\n")
@@ -220,10 +234,9 @@ if __name__ == "__main__":
                         " with the settings for the current run.\n*WARNING* --save_config is not recommended when running multiple cBlue"\
                         " CLI processes concurrently\n          because of potential multi-write conflicts.\n\n")
     parser.add_argument("--just_save_config", action="store_true", help="Do not run cBLUE process and update the cblue_configuration file only.")
-    # Water Surface Ellipsoid Height
-    parser.add_argument("water_height", help="Nominal water surface ellipsoid height in meters. Enter a float value.\n"\
-                        "Note: In CONUS locations, this will be a negative number.\n      "\
-                        "Please be sure to enter the negative sign before the numerical value.")
+    # Water Surface Tile Length
+    parser.add_argument("water_tile", default=10.0, type=float, help="Water surface tile length in meters. The default tile length is 10m. \nEnter a float value if you'd like to specify a different value than the default.\n\n")
+
 
     # RUN GUI IF NOT ARGUMENTS GIVEN
     if not len(sys.argv) > 1:
@@ -248,7 +261,7 @@ if __name__ == "__main__":
     laz = args.laz
     save_config = args.save_config
     just_save_config = args.just_save_config
-    water_height = float(args.water_height)
+    water_tile_length = float(args.water_tile)
 
     # UPDATE CONFIG
     with open("cblue_configuration.json", "r") as config:
@@ -270,7 +283,7 @@ if __name__ == "__main__":
     config_dict["csv_option"] = csv
     config_dict["las_option"] = las
     config_dict["laz_option"] = laz
-    config_dict["water_surface_ellipsoid_height"] = water_height
+    config_dict["water_tile_length"] = water_tile_length
 
     if just_save_config:
         # Update the config file and exit without running cBLUE.     

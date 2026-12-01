@@ -25,12 +25,11 @@ School of Construction and Civil Engineering
 204 Owen Hall
 Oregon State University
 Corvallis, OR  97331
-(541) 737-5688
 christopher.parrish@oregonstate.edu
 
 Last Edited By:
 Keana Kief (OSU)
-May 12th, 2026
+November 4th, 2026
 """
 
 import logging
@@ -68,12 +67,16 @@ class Tpu:
 
     """
 
-    def __init__(self, gui_object, sensor_object):
+    NO_DATA_VALUE = -9999.0
 
-        #Store the gui_object information
-        self.gui_object = gui_object
+    def __init__(self, settings_object, sensor_object, height_obj):
+
+        #Store the settings_object information
+        self.settings_object = settings_object
         #Store the sensor_obejct information          
         self.sensor_object = sensor_object
+        #Store the water surface height object information
+        self.height_obj = height_obj
 
         self.metadata = {}
         self.flight_line_stats = {}
@@ -150,31 +153,30 @@ class Tpu:
                     "({}) merging trajectory and las data...".format(las.las_short_name)
                 )
 
-                merged_data, stddev, unsort_idx, raw_class, masked_fan_angle, masked_hawkeye_data  = merge.merge(
-                    las.las_short_name,
-                    fl,
-                    sbet.values,
-                    fl_unsorted_las,
-                    fl_las_idx,
-                    self.sensor_object,
-                    # context_label=f"{las.las_short_name} FL {fl}", #DEBUGGING
-                    # debug_target=(t_las, x_las, y_las, z_las) ex: debug_target=(415394516.5950186, 389106.83, 4299188.75, -0.43), #DEBUGGING
+                try:
+                    merged_data, stddev, unsort_idx, raw_class, masked_fan_angle, masked_scan_user_data  = merge.merge(
+                        las.las_short_name,
+                        fl,
+                        sbet.values,
+                        fl_unsorted_las,
+                        fl_las_idx,
+                        self.sensor_object,
+                        # context_label=f"{las.las_short_name} FL {fl}", #DEBUGGING
+                        # debug_target=(t_las, x_las, y_las, z_las) ex: debug_target=(415394516.5950186, 389106.83, 4299188.75, -0.43), #DEBUGGING
+                    ) 
+                except ValueError as e:
+                    logger.error(str(e))
+                    continue  # Exit the function if SBET and LAS data cannot merge.
 
-                )
 
                 if merged_data is not False:  # i.e., las and sbet is merged
 
                     logger.tpu(
                         "({}) calculating subaer thu/tvu...".format(las.las_short_name)
                     )
-                    subaer_obj = Subaerial(jacobian, merged_data, stddev, self.gui_object.output_directory)
+                    subaer_obj = Subaerial(jacobian, merged_data, stddev, self.settings_object.output_directory)
 
                     subaer_thu, subaer_tvu = subaer_obj.calc_subaerial_tpu()
-
-                    depth = self.gui_object.water_surface_ellipsoid_height - merged_data[4]
-
-                    # print(f"\nMax depth: {max(depth)}")
-                    # print(f"Min depth: {min(depth)}")
 
                     logger.tpu(
                         "({}) calculating subaqueous thu/tvu...".format(
@@ -182,9 +184,11 @@ class Tpu:
                         )
                     )
 
+                    depth, water_surface_height = self.height_obj.calculate_depth(merged_data[2], merged_data[3], merged_data[4], raw_class) #x, y, z las data
+
                     #Initalize the subaqueous object
                     subaqu_obj = Subaqueous(
-                        self.gui_object,
+                        self.settings_object,
                         depth,
                         self.sensor_object,
                         raw_class
@@ -192,59 +196,70 @@ class Tpu:
 
                     if(self.sensor_object.type == "multi"):
                         #Multi beam sensor: Sending to multi_beam_fit_lut() 
-                        subaqu_tvu, subaqu_thu = subaqu_obj.multi_beam_fit_lut(masked_fan_angle) 
+                        subaqu_transport, subaqu_horizontal = subaqu_obj.multi_beam_fit_lut(masked_fan_angle) 
                     elif(self.sensor_object.type == "single_hawkeye"):
                         #Hawkeye Sensor: Sending to hawkeye_fit_lut() 
-                        subaqu_tvu, subaqu_thu, range_bias = subaqu_obj.hawkeye_fit_lut(masked_hawkeye_data) 
+                        subaqu_transport, subaqu_signal, subaqu_horizontal = subaqu_obj.hawkeye_fit_lut(masked_scan_user_data)
+                    elif(self.sensor_object.type == "single_cm"):
+                        #Coastal Mapper Sensor: Sending to cm_fit_lut() 
+                        subaqu_transport, subaqu_signal, subaqu_horizontal = subaqu_obj.cm_fit_lut(masked_scan_user_data)
                     else:
                         #Single beam Sensor: Sending to fit_lut() 
-                        subaqu_tvu, subaqu_thu, range_bias = subaqu_obj.fit_lut()     
+                        subaqu_transport, subaqu_signal, subaqu_horizontal = subaqu_obj.fit_lut()     
 
                     # VDatum file is in cm (1-sigma)
-                    vdatum_mcu = (float(self.gui_object.mcu) / 100.0)
+                    vdatum_mcu = (float(self.settings_object.mcu) / 100.0)
                     # Optional user input vertical uncertainty component
                     # vuc is in m 
-                    vuc = float(self.gui_object.vuc)
+                    vuc = float(self.settings_object.vuc)
                     # Optional user input horizontal uncertainty component
                     # huc is in m
-                    huc = float(self.gui_object.huc) 
+                    huc = float(self.settings_object.huc) 
 
                     logger.tpu(
                         "({}) calculating total thu...".format(las.las_short_name)
                     )
+                    valid_output_mask = subaqu_transport != self.NO_DATA_VALUE
+                    total_thu = np.full_like(subaqu_transport, self.NO_DATA_VALUE, dtype=float)
 
                     # sum in quadrature - 1 - sigma
-                    total_thu = np.sqrt(subaer_thu**2 + subaqu_thu**2 + huc**2)
+                    total_thu[valid_output_mask] = np.sqrt(subaer_thu[valid_output_mask]**2 + subaqu_horizontal[valid_output_mask]**2 + huc**2)
 
                     logger.tpu(
                         "({}) calculating total tvu...".format(las.las_short_name)
                     )
 
+                    total_tvu = np.full_like(subaqu_transport, self.NO_DATA_VALUE, dtype=float)
+
                     if(self.sensor_object.type == "multi"):
                         # sum in quadrature - 1 - sigma
-                        total_tvu = np.sqrt(
-                            subaer_tvu**2 + subaqu_tvu**2 + vdatum_mcu**2 + vuc**2
+                        total_tvu[valid_output_mask] = np.sqrt(
+                            subaer_tvu[valid_output_mask]**2 + subaqu_transport[valid_output_mask]**2 + vdatum_mcu**2 + vuc**2
                         )
+                        
                     else:
                         # sum in quadrature - 1 - sigma
-                        total_tvu = np.sqrt(
-                            subaer_tvu**2 + subaqu_tvu**2 + vdatum_mcu**2 + vuc**2 + range_bias**2
+                        total_tvu[valid_output_mask] = np.sqrt(
+                            subaer_tvu[valid_output_mask]**2 + subaqu_transport[valid_output_mask]**2 + vdatum_mcu**2 + vuc**2 + subaqu_signal[valid_output_mask]**2
                         )
+
 
                     # # Debugging: print a few sample values of the uncertainty components and total TPU, 1 sigma only
                     # uncertainty_components = pd.DataFrame({
                     #     "subaer_thu": subaer_thu,
-                    #     "subaqu_thu": subaqu_thu,
+                    #     "subaqu_horizontal": subaqu_horizontal,
                     #     "subaer_tvu": subaer_tvu,
-                    #     "subaqu_tvu": subaqu_tvu,
+                    #     "subaqu_transport": subaqu_transport,
+                    #   "subaqu_signal": subaqu_signal,
                     #     "vdatum_mcu": vdatum_mcu,
-                    #     "range_bias": range_bias if self.sensor_object.type != "multi" else None,
+                    #     "vuc": vuc,
+                    #     "huc": huc,
                     #     "total_thu": total_thu,
                     #     "total_tvu": total_tvu
                     # })
 
                     # # get csv path for printing uncertainty components
-                    # comp_csv_name = os.path.join(self.gui_object.output_directory, f"uncertainty_components_{las.las_short_name}_fl{fl}.csv")
+                    # comp_csv_name = os.path.join(self.settings_object.output_directory, f"uncertainty_components_{las.las_short_name}_fl{fl}.csv")
                     # logger.tpu(f"Saving uncertainty components CSV as {comp_csv_name}")
                     # try:
                     #     uncertainty_components.to_csv(comp_csv_name, index=False)
@@ -252,16 +267,16 @@ class Tpu:
                     #     raise ValueError("CSV writing failed for uncertainty components")
 
                     # convert to 95% conf, if requested
-                    if self.gui_object.error_type == "95% confidence":
+                    if self.settings_object.error_type == "95% confidence":
                         logging.tpu("TPU reported at 95% confidence...")
-                        total_thu *= 1.7308
-                        total_tvu *= 1.96
+                        total_thu[valid_output_mask] *= 1.7308
+                        total_tvu[valid_output_mask] *= 1.96
                     else:
                         logging.tpu("TPU reported at 1 sigma...")
 
                     # print(f"{total_tvu[2279775]}")
 
-                    fl_tpu_data = np.vstack((total_thu, total_tvu, unsort_idx)).T
+                    fl_tpu_data = np.vstack((total_thu, total_tvu, water_surface_height, unsort_idx)).T
 
                     data_to_output.append(fl_tpu_data)
 
@@ -316,6 +331,7 @@ class Tpu:
 
             total_thu,  unsigned short (2 bytes), total horizontal uncertainty
             total_tvu,  unsigned short (2 bytes), total vertical uncertainty
+            water_surface_height,  unsigned short (2 bytes), water surface height
 
         :param las:
         :param data_to_output:
@@ -323,10 +339,12 @@ class Tpu:
         :return:
         """
 
+        no_data_value = -9999.0  # default error value for TPU and water surface height
+
         # Get input file name and append _TPU and file extension.
         # If the user has selected .laz ouput, append .laz
-        if self.gui_object.laz_option:
-            out_laz_name = os.path.join(self.gui_object.output_directory, las.las_base_name) + "_TPU.laz"
+        if self.settings_object.laz_option:
+            out_laz_name = os.path.join(self.settings_object.output_directory, las.las_base_name) + "_TPU.laz"
             
             # if TPU file already exists, notify the user that it will be overwritten
             if os.path.exists(out_laz_name):
@@ -342,8 +360,8 @@ class Tpu:
                 )
 
         # If the user has selected .las ouput, append .las
-        if self.gui_object.las_option:
-            out_las_name = os.path.join(self.gui_object.output_directory, las.las_base_name) + "_TPU.las"
+        if self.settings_object.las_option:
+            out_las_name = os.path.join(self.settings_object.output_directory, las.las_base_name) + "_TPU.las"
 
             # if TPU file already exists, notify the user that it will be overwritten
             if os.path.exists(out_las_name):
@@ -372,7 +390,8 @@ class Tpu:
         # note '<f4' -> 32 bit floating point
         # extra_byte_dimensions = {"total_thu": "<f4", "total_tvu": "<f4"}
         extra_byte_dimensions = [laspy.ExtraBytesParams(name="total_thu", type="<f4", description="total_thu"), \
-                                 laspy.ExtraBytesParams(name="total_tvu", type="<f4", description="total_tvu")]
+                                 laspy.ExtraBytesParams(name="total_tvu", type="<f4", description="total_tvu"), \
+                                 laspy.ExtraBytesParams(name="water_surface_height", type="<f4", description="water_surface_height")]
 
         num_extra_bytes = len(extra_byte_dimensions)
 
@@ -389,7 +408,7 @@ class Tpu:
             extra_byte_df = pd.DataFrame(
                 tpu_data[:, 0:num_extra_bytes],
                 index=tpu_data[:, num_extra_bytes],
-                columns=["total_thu", "total_tvu"],
+                columns=["total_thu", "total_tvu", "water_surface_height"],
             )
             # print(f"extra_byte_dims: {extra_byte_dimensions}")
             # print(f"extra_byte_df: {extra_byte_df}")
@@ -400,7 +419,6 @@ class Tpu:
             with no_data_value ( also sorting by index, or t_idx)
             """
             )
-            no_data_value = -1
 
             extra_byte_df = extra_byte_df.reindex(
                 np.arange(las.num_file_points), fill_value=no_data_value
@@ -415,19 +433,24 @@ class Tpu:
             in_las.total_tvu = extra_byte_df["total_tvu"]
             # print(f"TVU: {in_las.total_tvu}")
 
+            logger.tpu("populating extra byte data for water_surface_height...")
+            in_las.water_surface_height = extra_byte_df["water_surface_height"]
+
 
 
         else:
             logger.tpu("populating extra byte data for total_thu...")
-            in_las.total_thu = np.zeros(las.num_file_points)
+            in_las.total_thu = np.full(las.num_file_points, no_data_value)
             logger.tpu("populating extra byte data for total_tvu...")
-            in_las.total_tvu = np.zeros(las.num_file_points)
+            in_las.total_tvu = np.full(las.num_file_points, no_data_value)
+            logger.tpu("populating extra byte data for water_surface_height...")
+            in_las.water_surface_height = np.full(las.num_file_points, no_data_value)
 
         # If the user has selected .laz ouput, append .laz
-        if self.gui_object.laz_option:
+        if self.settings_object.laz_option:
             in_las.write(out_laz_name)
         # If the user has selected .las ouput, append .las
-        if self.gui_object.las_option:
+        if self.settings_object.las_option:
             in_las.write(out_las_name)
 
         # print("Wrote in_las")
@@ -435,11 +458,11 @@ class Tpu:
         # for field in in_las.point_format:
         #     print({field.name})
 
-        if self.gui_object.csv_option:
+        if self.settings_object.csv_option:
             logger.tpu(f"Saving CSV as {las.las_base_name}_TPU.csv")
 
             # get name of csv from las file
-            out_csv_name = os.path.join(self.gui_object.output_directory, las.las_base_name) + "_TPU.csv"
+            out_csv_name = os.path.join(self.settings_object.output_directory, las.las_base_name) + "_TPU.csv"
 
             # print(f"out_csv_name{out_csv_name}")
             # print(f"out_las_name{out_las_name}")
@@ -452,8 +475,9 @@ class Tpu:
                         "X": np.asarray(in_las.x),
                         "Y": np.asarray(in_las.y),
                         "Z": np.asarray(in_las.z),
-                        "THU": np.asarray(in_las.total_thu),
-                        "TVU": np.asarray(in_las.total_tvu),
+                        "Water Surface Height": np.round(np.asarray(in_las.water_surface_height), decimals=3),
+                        "THU": np.round(np.asarray(in_las.total_thu), decimals=3),
+                        "TVU": np.round(np.asarray(in_las.total_tvu), decimals=3),
                         "Classification": np.asarray(in_las.classification),
                     }
                 ).to_csv(out_csv_name, index=False)
@@ -476,26 +500,26 @@ class Tpu:
         logger.tpu("({}) creating TPU meta data file...".format(las.las_short_name))
         self.metadata.update(
             {
-                "Wind speed": self.gui_object.wind_selection,
-                "Turbidity": self.gui_object.kd_selection,
-                "VDatum region": self.gui_object.vdatum_region,
-                "VDatum region MCU": self.gui_object.mcu,
-                "Optional VUC": self.gui_object.vuc,
-                "Optional HUC": self.gui_object.huc,
+                "Wind speed": self.settings_object.wind_selection,
+                "Turbidity": self.settings_object.kd_selection,
+                "VDatum region": self.settings_object.vdatum_region,
+                "VDatum region MCU": self.settings_object.mcu,
+                "Optional VUC": self.settings_object.vuc,
+                "Optional HUC": self.settings_object.huc,
                 "Flight line stats (min max mean stddev)": self.flight_line_stats,
                 "Sensor model": self.sensor_object.name,
-                "cBLUE version": self.gui_object.cblue_version,
-                "Subaqueous processing version": self.gui_object.subaqueous_version,
-                "CPU processing": self.gui_object.cpu_process_info,
-                "Water surface ellipsoid height": self.gui_object.water_surface_ellipsoid_height,
-                "Error type": self.gui_object.error_type
+                "cBLUE version": self.settings_object.cblue_version,
+                "Subaqueous processing version": self.settings_object.subaqueous_version,
+                "CPU processing": self.settings_object.cpu_process_info,
+                "Water surface tile length": self.settings_object.water_tile_length,
+                "Error type": self.settings_object.error_type
             }
         )
 
         try:
             # self.metadata['flight line stats'].update(self.flight_line_stats)  # flight line metadata
             with open(
-                os.path.join(self.gui_object.output_directory, "{}.json".format(las.las_base_name)), "w", encoding="utf-8"
+                os.path.join(self.settings_object.output_directory, "{}.json".format(las.las_base_name)), "w", encoding="utf-8"
             ) as outfile:
 
                 json.dump(self.metadata, outfile, indent=1, ensure_ascii=False)
@@ -522,7 +546,7 @@ class Tpu:
         print("Calculating TPU (multi-processing)...")
 
         #Vary workers based on the number of CPU cores available, up to a maximum of 4
-        max_cores = self.gui_object.cpu_process_info[1]
+        max_cores = self.settings_object.cpu_process_info[1]
         workers = min(max_cores, os.cpu_count() or 1)
         p = pp.ProcessPool(workers)
 

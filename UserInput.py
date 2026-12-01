@@ -25,12 +25,11 @@ School of Construction and Civil Engineering
 204 Owen Hall
 Oregon State University
 Corvallis, OR  97331
-(541) 737-5688
 christopher.parrish@oregonstate.edu
 
 Last Edited:
 Keana Kief (OSU)
-August 4th, 2025
+October 14, 2026
 """
 
 
@@ -57,7 +56,13 @@ class UserInput:
         #Get the current cblue version and subaqueous version from the cblue_configuration.json
         self.cblue_version = controller_configuration["cBLUE_version"]
         self.subaqueous_version = controller_configuration["subaqueous_version"]
+
+        #Get the subaqueous, sea surface, and ground classes from the cblue_configuration.json. 
+        # These are lists of integers.
         self.subaqueous_classes = list(map(int,controller_configuration["subaqueous_classes"]))
+        self.water_surface_classes = list(map(int,controller_configuration["water_surface_classes"]))
+        self.ground_classes = list(map(int,controller_configuration["ground_classes"]))
+
 
         #Get what multiprocess is set to from the cblue_configuration.json
         #Should be "True" or "False" held in a string
@@ -74,8 +79,8 @@ class UserInput:
         else:
             self.cpu_process_info = ("singleprocess",)
 
-        #Get the float value for water surface ellipsoid height. In meters, positive up. 
-        self.water_surface_ellipsoid_height = controller_configuration["water_surface_ellipsoid_height"]
+        #Get the water surface tile length in meteres. This is a float value. The default is 10m.
+        self.water_tile_length = controller_configuration["water_tile_length"]
 
         #A string holding the error type requested by the user. Either "1-\u03c3" or "95% confidence".
         self.error_type = controller_configuration["error_type"]
