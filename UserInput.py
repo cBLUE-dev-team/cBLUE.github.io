@@ -60,7 +60,7 @@ class UserInput:
         #Get the subaqueous, sea surface, and ground classes from the cblue_configuration.json. 
         # These are lists of integers.
         self.subaqueous_classes = list(map(int,controller_configuration["subaqueous_classes"]))
-        self.sea_surface_classes = list(map(int,controller_configuration["sea_surface_classes"]))
+        self.water_surface_classes = list(map(int,controller_configuration["water_surface_classes"]))
         self.ground_classes = list(map(int,controller_configuration["ground_classes"]))
 
 

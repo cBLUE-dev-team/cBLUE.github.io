@@ -12,7 +12,7 @@ class SurfaceHeight:
         self.tile_size = settings_object.water_tile_length
         
         self.subaqueous_classes = settings_object.subaqueous_classes
-        self.sea_surface_classes = settings_object.sea_surface_classes
+        self.water_surface_classes = settings_object.water_surface_classes
         self.ground_classes = settings_object.ground_classes
 
         if self.tile_size <= 0:
@@ -101,7 +101,7 @@ class SurfaceHeight:
 
             # Get a boolean mask for points classified as valid water-surface points 
             # (Default: sea-surface (41) or synthetic water-surface (42)).
-            mask = np.isin(inFile.classification, self.sea_surface_classes)
+            mask = np.isin(inFile.classification, self.water_surface_classes)
 
             # Mask the x, y, z values to only include valid water-surface points.
             x = np.asarray(inFile.x[mask])
@@ -235,7 +235,7 @@ class SurfaceHeight:
 
         las_z_point = self.NO_DATA_VALUE  # Initialize las_z_point with default error value
         sbet_z_point = self.NO_DATA_VALUE  # Initialize sbet_z_point with default error value
-        valid_classes = set(self.sea_surface_classes + self.ground_classes)
+        valid_classes = set(self.water_surface_classes + self.ground_classes)
 
         #Loop through each LAS file until a valid water-surface or ground point is found
         for las_file in las_files:
